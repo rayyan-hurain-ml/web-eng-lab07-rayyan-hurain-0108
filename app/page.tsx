@@ -1,10 +1,9 @@
 export default function HomePage() {
   return (
     <section>
-      <h1>Hello, World!</h1>
+      <h1>vs code!</h1>
       <p>
-        Welcome to the Web Engineering Lab. Use the menu to see the office hours
-        or send feedback.
+        my vs code is not working properly.
       </p>
     </section>
   );
