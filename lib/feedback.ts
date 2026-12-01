@@ -22,3 +22,11 @@ export async function addFeedback(name: string, message: string): Promise<void> 
   all.push({ id: Date.now(), name, message });
   await writeFile(file, JSON.stringify(all, null, 2));
 }
+export async function createFeedback(name: string, message: string): Promise<Feedback> {
+  const all = await getFeedback();
+  const lastId = all.reduce((max, item) => Math.max(max, item.id), 0);
+  const item: Feedback = { id: Math.max(Date.now(), lastId + 1), name, message };
+  all.push(item);
+  await writeFile(file, JSON.stringify(all, null, 2));
+  return item;
+}

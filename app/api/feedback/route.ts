@@ -1,4 +1,4 @@
-import { getFeedback } from "@/lib/feedback";
+import { getFeedback, createFeedback, type Feedback } from "@/lib/feedback";
 
 function errorResponse(status: number, code: string, message: string) {
   return Response.json({ error: { code, message } }, { status });
@@ -56,4 +56,61 @@ export async function GET(request: Request) {
   const hasMore = offset + limit < newestFirst.length;
 
   return Response.json({ data, page: { limit, offset, hasMore } });
+}
+// Process-local idempotency store (lost on restart, not shared between instances)
+const idempotencyStore = new Map<string, { fingerprint: string; item: Feedback }>();
+
+export async function POST(request: Request) {
+  const key = request.headers.get("Idempotency-Key");
+  if (key === null || !/^[\x21-\x7E]{1,100}$/.test(key)) {
+    return errorResponse(
+      400,
+      "INVALID_IDEMPOTENCY_KEY",
+      "Idempotency-Key header is required (1-100 visible ASCII characters, no spaces).",
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return errorResponse(400, "MALFORMED_JSON", "Request body must be valid JSON.");
+  }
+
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return errorResponse(422, "VALIDATION_ERROR", "Body must be a JSON object with name and message.");
+  }
+
+  const { name, message } = body as Record<string, unknown>;
+  if (typeof name !== "string" || name.trim() === "") {
+    return errorResponse(422, "VALIDATION_ERROR", "Name is required.");
+  }
+  if (name.trim().length > 80) {
+    return errorResponse(422, "VALIDATION_ERROR", "Name must be at most 80 characters.");
+  }
+  if (typeof message !== "string" || message.trim() === "") {
+    return errorResponse(422, "VALIDATION_ERROR", "Message is required.");
+  }
+  if (message.trim().length > 1000) {
+    return errorResponse(422, "VALIDATION_ERROR", "Message must be at most 1000 characters.");
+  }
+
+  const cleanName = name.trim();
+  const cleanMessage = message.trim();
+  const fingerprint = JSON.stringify({ name: cleanName, message: cleanMessage });
+
+  const existing = idempotencyStore.get(key);
+  if (existing) {
+    if (existing.fingerprint !== fingerprint) {
+      return errorResponse(409, "IDEMPOTENCY_CONFLICT", "This Idempotency-Key was already used with a different request.");
+    }
+    return Response.json(existing.item, {
+      status: 201,
+      headers: { "Idempotency-Replayed": "true" },
+    });
+  }
+
+  const item = await createFeedback(cleanName, cleanMessage);
+  idempotencyStore.set(key, { fingerprint, item });
+  return Response.json(item, { status: 201 });
 }
